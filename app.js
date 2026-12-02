@@ -477,7 +477,7 @@ async function add(params, ex) {
     <div class="row">
       <button class="btn" id="scan" type="button">📷 Scan photo or file</button>
       <button class="btn" id="drv" type="button">☁️ Import from Drive</button>
-      <input id="file" type="file" accept="image/*,application/pdf,.pdf,.doc,.docx,.gdoc,.txt,.eml,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.google-apps.document" hidden>
+      <input id="file" type="file" hidden>
       <span class="muted">Photo, PDF, Word or Google Doc, .txt or email (.eml) — or drag a file onto this page. You can also paste a Drive link above.</span>
     </div>
     <details id="pastebox"><summary>📋 Paste recipe text instead</summary>
