@@ -114,6 +114,12 @@ const toB64 = blob => new Promise((res, rej) => {
   const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(new Error('Could not read the file')); fr.readAsDataURL(blob);
 });
 async function filePayload(file) {
+  if (/\.gdoc$/i.test(file.name)) {   // a Google Doc shortcut file: it only holds a link to the doc
+    let j = {}; try { j = JSON.parse(await file.text()); } catch (e) { /* fall through */ }
+    const url = j.url || (j.doc_id ? 'https://docs.google.com/document/d/' + j.doc_id + '/edit' : '');
+    if (!url) throw new Error('Could not read that Google Doc shortcut');
+    return { link: url };
+  }
   if (file.type === 'application/pdf') {
     if (file.size > 8 * 1024 * 1024) throw new Error('That PDF is over 8 MB');
     return { mime: file.type, data: await toB64(file) };
@@ -185,7 +191,7 @@ async function home() {
     ${Cfg.url ? '' : '<div class="note">⚠️ Demo mode — not connected to the Google Sheet. Recipes saved now stay on this device only. Close and reopen the app to load the latest version.</div>'}
     <div class="row"><input id="q" type="search" placeholder="Search recipes or ingredients…" autocomplete="off" style="flex:1;min-width:180px">
       <span class="seg" id="seg"><button class="chip" data-v="tiles">▦ Tiles</button><button class="chip" data-v="list">☰ List</button></span></div>
-    <div class="chips" id="chips"></div>
+    <div class="chips scroll" id="chips"></div>
     <div id="grid"></div>`;
   let view = lsGet('recipes.view') === 'list' ? 'list' : 'tiles';
   const star = r => `<button class="star ${r.favorite ? 'on' : ''}" data-id="${esc(r.id)}" title="Favorite" aria-label="Favorite">${r.favorite ? '★' : '☆'}</button>`;
@@ -471,10 +477,12 @@ async function add(params, ex) {
     <div class="row">
       <button class="btn" id="scan" type="button">📷 Scan photo or file</button>
       <button class="btn" id="drv" type="button">☁️ Import from Drive</button>
-      <input id="file" type="file" accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.eml,text/plain" hidden>
-      <span class="muted">Photo, PDF, Word, .txt or email (.eml) — or drag a file onto this page. You can also paste a Drive link above.</span>
+      <input id="file" type="file" accept="image/*,application/pdf,.pdf,.doc,.docx,.gdoc,.txt,.eml,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.google-apps.document" hidden>
+      <span class="muted">Photo, PDF, Word or Google Doc, .txt or email (.eml) — or drag a file onto this page. You can also paste a Drive link above.</span>
     </div>
-    <div id="drvbox" class="note" hidden></div>
+    <details id="pastebox"><summary>📋 Paste recipe text instead</summary>
+      <textarea id="pastetxt" rows="6" placeholder="Paste copied recipe text here…" style="width:100%;margin-top:6px"></textarea>
+      <p><button class="btn primary" id="analyze" type="button">Analyze text</button></p></details>
     </div>
     <p id="impmsg" class="muted"></p>
     <details id="raw" class="note" hidden><summary>Show the scanned text</summary><pre id="rawtxt" style="white-space:pre-wrap"></pre></details>
@@ -667,35 +675,25 @@ async function add(params, ex) {
     msg.textContent = 'Scanning… this can take 10–30 seconds.';
     try {
       const p = await filePayload(file);
+      if (p.link) { const resp = await api({ action: 'import', url: p.link }); if (!resp.text) throw new Error('That link isn’t a readable Google Doc'); return await applyScanned(resp); }
       await applyScanned(await api({ action: 'scan', mime: p.mime, data: p.data }));
     } catch (e) {
       if (e instanceof AuthError) return settings('Enter the shared passcode first.');
       msg.textContent = 'Couldn’t scan: ' + e.message;
     }
   };
-  // ----- pick a recipe file from the "Recipe Inbox" folder in Drive -----
-  const drvBox = $app.querySelector('#drvbox');
-  $app.querySelector('#drv').onclick = async () => {
-    if (!Cfg.url) { msg.textContent = 'Connect the Google Sheet first — Drive import needs it.'; return; }
-    if (!drvBox.hidden) { drvBox.hidden = true; return; }
-    drvBox.hidden = false; drvBox.textContent = 'Looking in your Recipe Inbox folder…';
-    try {
-      const d = await api({ action: 'drivelist' });
-      drvBox.innerHTML = `<p class="muted" style="margin-top:0">Recipe files in your Drive folder “${esc(d.folderName)}”. <a href="${esc(d.folderUrl)}" target="_blank" rel="noopener">Open the folder</a> to add more.</p>` +
-        (d.files.length ? d.files.map(x => `<button class="btn" type="button" data-id="${esc(x.id)}" style="display:block;width:100%;text-align:left;margin:4px 0">📄 ${esc(x.name)} <span class="muted">· ${esc(new Date(x.modified).toLocaleDateString())}</span></button>`).join('')
-          : '<p>The folder is empty. Add recipe files to it, then tap Import from Drive again.</p>');
-    } catch (e) {
+  // ----- Import from Drive: the phone's file picker (it includes Google Drive), not one fixed folder -----
+  $app.querySelector('#drv').onclick = () => fileEl.click();
+  // ----- paste copied text, then analyze -----
+  $app.querySelector('#analyze').onclick = async () => {
+    const text = $app.querySelector('#pastetxt').value.trim();
+    if (!text) { msg.textContent = 'Paste some recipe text first.'; return; }
+    if (!Cfg.url) { msg.textContent = 'Connect the Google Sheet first — analyzing needs it.'; return; }
+    msg.textContent = 'Reading the text…';
+    try { await applyScanned(await api({ action: 'parse', text })); }
+    catch (e) {
       if (e instanceof AuthError) return settings('Enter the shared passcode first.');
-      drvBox.textContent = 'Couldn’t open Drive: ' + e.message;
-    }
-  };
-  drvBox.onclick = async e => {
-    const b = e.target.closest('[data-id]'); if (!b) return;
-    drvBox.hidden = true; msg.textContent = 'Reading the file…';
-    try { await applyScanned(await api({ action: 'driveimport', id: b.dataset.id })); }
-    catch (err) {
-      if (err instanceof AuthError) return settings('Enter the shared passcode first.');
-      msg.textContent = 'Couldn’t import: ' + err.message;
+      msg.textContent = 'Couldn’t read the text: ' + e.message;
     }
   };
   $app.querySelector('#scan').onclick = () => fileEl.click();

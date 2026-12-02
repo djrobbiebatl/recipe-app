@@ -135,3 +135,7 @@ table.nut td:last-child{font-weight:600}
   p.preheat{font-size:13pt;margin:8pt 0}
   table.nut td{border-bottom:1px solid #ccc}
 }
+
+.chips.scroll{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.chips.scroll::-webkit-scrollbar{display:none}
+.chips.scroll .chip{flex:none;white-space:nowrap}
