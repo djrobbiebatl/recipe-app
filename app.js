@@ -475,10 +475,9 @@ async function add(params, ex) {
     <div class="row"><input id="iu" type="url" placeholder="Paste a recipe link…" value="${esc(shared.url)}" style="flex:1;min-width:200px">
       <button class="btn primary" id="imp" type="button">Import</button></div>
     <div class="row">
-      <button class="btn" id="scan" type="button">📷 Scan photo or file</button>
-      <button class="btn" id="drv" type="button">☁️ Import from Drive</button>
-      <input id="file" type="file" hidden>
-      <span class="muted">Photo, PDF, Word or Google Doc, .txt or email (.eml) — or drag a file onto this page. You can also paste a Drive link above.</span>
+      <button class="btn" id="scan" type="button">📷 Take photo or choose file</button>
+      <input id="file" type="file" accept="image/*,application/pdf,.pdf,.doc,.docx,.gdoc,.txt,.eml,text/plain" hidden>
+      <span class="muted">Camera, photo, PDF, Word, .txt or email (.eml) — from your phone or Google Drive. For a Google Doc, paste its link above.</span>
     </div>
     <details id="pastebox"><summary>📋 Paste recipe text instead</summary>
       <textarea id="pastetxt" rows="6" placeholder="Paste copied recipe text here…" style="width:100%;margin-top:6px"></textarea>
@@ -503,7 +502,7 @@ async function add(params, ex) {
       </div>
       <label class="f">Picture</label>
       <div class="row" style="margin-top:0"><input name="image" type="url" placeholder="Picture link, or upload one →" style="flex:1;min-width:180px" value="${esc(v.image)}">
-        <button class="btn" id="pic" type="button">⬆️ Upload photo</button><input id="picfile" type="file" accept="image/*" hidden></div>
+        <button class="btn" id="pic" type="button">⬆️ Upload photo</button><button class="btn" id="picpaste" type="button">📋 Paste photo</button><input id="picfile" type="file" accept="image/*" hidden></div>
       <img id="prev" class="hero" alt="" hidden style="max-height:180px">
       <label class="f">Summary</label><textarea name="summary" rows="2">${esc(v.summary)}</textarea>
       <label class="f">Ingredients — one per line, like “2 cups flour”</label><textarea name="ingredients" rows="6" required>${esc((v.ingredients || []).map(ingText).join('\n'))}</textarea>
@@ -618,8 +617,7 @@ async function add(params, ex) {
   if (ex && ex.image) showPrev(ex.image);
   const picFile = $app.querySelector('#picfile');
   $app.querySelector('#pic').onclick = () => picFile.click();
-  picFile.onchange = async () => {
-    const file = picFile.files[0]; picFile.value = '';
+  const uploadPhoto = async file => {
     if (!file) return;
     if (!Cfg.url) { msg.textContent = 'Connect the Google Sheet first — photo upload needs it.'; return; }
     msg.textContent = 'Uploading photo…';
@@ -632,6 +630,38 @@ async function add(params, ex) {
       if (e instanceof AuthError) return settings('Enter the shared passcode first.');
       msg.textContent = 'Couldn’t upload: ' + e.message;
     }
+  };
+  picFile.onchange = () => { const file = picFile.files[0]; picFile.value = ''; uploadPhoto(file); };
+  // A pasted link: keep it if the picture loads; if the site blocks it, try to copy the picture into the app instead.
+  const takeLink = async u => {
+    f.elements.image.value = u; showPrev(u);
+    if (!Cfg.url || !/^https?:/i.test(u)) return;
+    try {
+      const r = await fetch(u); const b = await r.blob();
+      if (b.type.startsWith('image/')) await uploadPhoto(new File([b], 'photo', { type: b.type }));
+    } catch (e) { /* the site doesn't allow copying; the plain link stays */ }
+  };
+  prev.onerror = () => { if (!prev.hidden) msg.textContent = 'That link didn’t load as a picture. Long-press the picture itself and choose “Copy image”, then tap Paste photo.'; };
+  prev.onload = () => { if (msg.textContent.startsWith('That link didn')) msg.textContent = ''; };
+  const imgFromClipboardData = cd => [...(cd && cd.files || [])].find(x => x.type.startsWith('image/'));
+  f.elements.image.addEventListener('paste', e => {
+    const img = imgFromClipboardData(e.clipboardData);
+    if (img) { e.preventDefault(); uploadPhoto(img); return; }
+    const t = (e.clipboardData && e.clipboardData.getData('text') || '').trim();
+    if (/^https?:\/\//i.test(t)) { e.preventDefault(); takeLink(t); }
+  });
+  $app.querySelector('#picpaste').onclick = async () => {
+    try {
+      for (const it of await navigator.clipboard.read()) {
+        const type = it.types.find(t => t.startsWith('image/'));
+        if (type) return uploadPhoto(new File([await it.getType(type)], 'photo', { type }));
+        if (it.types.includes('text/plain')) {
+          const t = (await (await it.getType('text/plain')).text()).trim();
+          if (/^https?:\/\//i.test(t)) return takeLink(t);
+        }
+      }
+      msg.textContent = 'Nothing to paste — copy a picture (or its link) first.';
+    } catch (e) { msg.textContent = 'Couldn’t read the clipboard. Allow paste when asked, or paste into the Picture box.'; }
   };
 
   // ----- photo / PDF scan (Google Drive OCR, done in the Apps Script) -----
@@ -682,8 +712,6 @@ async function add(params, ex) {
       msg.textContent = 'Couldn’t scan: ' + e.message;
     }
   };
-  // ----- Import from Drive: the phone's file picker (it includes Google Drive), not one fixed folder -----
-  $app.querySelector('#drv').onclick = () => fileEl.click();
   // ----- paste copied text, then analyze -----
   $app.querySelector('#analyze').onclick = async () => {
     const text = $app.querySelector('#pastetxt').value.trim();
