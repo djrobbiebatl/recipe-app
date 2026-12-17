@@ -644,11 +644,23 @@ async function add(params, ex) {
   prev.onerror = () => { if (!prev.hidden) msg.textContent = 'That link didn’t load as a picture. Long-press the picture itself and choose “Copy image”, then tap Paste photo.'; };
   prev.onload = () => { if (msg.textContent.startsWith('That link didn')) msg.textContent = ''; };
   const imgFromClipboardData = cd => [...(cd && cd.files || [])].find(x => x.type.startsWith('image/'));
-  f.elements.image.addEventListener('paste', e => {
-    const img = imgFromClipboardData(e.clipboardData);
+  // Ctrl+V / long-press Paste anywhere on the form: a copied picture goes to the Picture field.
+  // (Plain text pastes into text boxes as usual; only pictures, or a link pasted in the Picture box, are taken.)
+  f.addEventListener('paste', e => {
+    const cd = e.clipboardData;
+    const img = imgFromClipboardData(cd);
     if (img) { e.preventDefault(); uploadPhoto(img); return; }
-    const t = (e.clipboardData && e.clipboardData.getData('text') || '').trim();
-    if (/^https?:\/\//i.test(t)) { e.preventDefault(); takeLink(t); }
+    const html = cd && cd.getData('text/html') || '';
+    const plain = (cd && cd.getData('text') || '').trim();
+    const m = !plain && html.match(/<img[^>]+src=["']([^"']+)["']/i);   // picture copied from a web page
+    if (m) {
+      e.preventDefault();
+      const src = m[1].replace(/&amp;/g, '&');
+      if (/^data:image\//i.test(src)) fetch(src).then(r => r.blob()).then(b => uploadPhoto(new File([b], 'photo', { type: b.type })));
+      else takeLink(src);
+      return;
+    }
+    if (e.target === f.elements.image && /^https?:\/\//i.test(plain)) { e.preventDefault(); takeLink(plain); }
   });
   $app.querySelector('#picpaste').onclick = async () => {
     try {
